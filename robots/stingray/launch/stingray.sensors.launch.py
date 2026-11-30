@@ -22,17 +22,19 @@ def generate_launch_description():
     # Keep interface compatible with being included from stingray.launch.py
     use_sim_time = LaunchConfiguration('use_sim_time', default='false')
 
-    # LiDAR node (LDROBOT). See: https://github.com/ldrobotSensorTeam/ldlidar_ros2
-    # Adjust product_name/port_name for the installed model and udev rule.
+    # LiDAR node (LDROBOT LD19) — Sergei's fork: https://github.com/slgrobotics/ldlidar_sl_ros2
+    # (switched 2026-11-30 from dead ldrobotSensorTeam/ldlidar_ros2; constant 504-beam scans).
+    # product_name LDLiDAR_LD19 is a Stingray local/stingray-branch alias for the LD14P protocol.
+    # range_min/range_max are hard-coded 0.1..12.0 m in this driver (no longer parameters).
     ldlidar_node = Node(
-            package='ldlidar_ros2',
-            executable='ldlidar_ros2_node',
+            package='ldlidar_sl_ros2',
+            executable='ldlidar_sl_ros2_node',
             name='ldlidar_publisher',
             namespace=namespace,
             output='screen',
             parameters=[
                 {'use_sim_time': use_sim_time},
-                {'product_name': 'LDLiDAR_LD19'},  # Change to LDLiDAR_LD06, LD14, LD14P, or LD19 as needed
+                {'product_name': 'LDLiDAR_LD19'},
                 {'laser_scan_topic_name': 'scan'},
                 {'point_cloud_2d_topic_name': 'pointcloud2d'},
                 {'frame_id': 'base_laser'},  # Changed from 'laser_frame' to match URDF
@@ -42,8 +44,10 @@ def generate_launch_description():
                 {'enable_angle_crop_func': False},
                 # {'angle_crop_min': 135.0},
                 # {'angle_crop_max': 225.0},
-                {'range_min': 0.02},
-                {'range_max': 12.0}
+                {'min_intensity': 0},        # drop weak returns above 0 if scan gets noisy
+                {'do_filtering': True},      # SDK NearFilter
+                {'do_triplets': False},      # no beam merging
+                {'limit_scan_rate': 0.0}     # 0.0 = publish every revolution (~10 Hz); default 6.0 would throttle!
             ]
     )
 
