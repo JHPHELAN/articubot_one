@@ -98,7 +98,7 @@ ekf_filter_node_odom:
 # if unspecified, effectively making this parameter required for each sensor.
     odom0_config: [false, false, false,
                    false, false, false,
-                    true, false, false,
+                    true,  true, false, # vy: diff drive can't slide sideways; fusing the wheel odom's vy=0 bounds the EKF's lateral variance
                    false, false,  true, # wheel yaw velocity restored
                    false, false, false]
 
