@@ -28,7 +28,7 @@ BAG_DIR = '/home/ubuntu/bag_files'
 MAIN_TOPICS = [
     '/tf', '/tf_static',
     '/scan',
-    '/imu',
+    '/imu/data',
     '/diff_cont/odom',
     '/odometry/local',
     '/diff_cont/cmd_vel',
