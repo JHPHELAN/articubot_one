@@ -21,6 +21,12 @@ roboclaw_driver:
     device_timeout: 100                   # Command timeout in milliseconds
                                           # How long to wait for RoboClaw responses
 
+    use_stamped_cmd_vel: true             # Stormy's stack publishes cmd_vel as TwistStamped
+                                          # (upstream #3 made this opt-in, default false = Twist)
+
+    set_logic_battery_voltage_limits: false  # Upstream #2: true writes logic limits 0-14 V to the
+                                          # RoboClaw at startup; only if "Logic Voltage High" appears
+
     # ============================================================================
     # PUBLISHING RATES (Hz) - Controls how often data is published
     # ============================================================================
