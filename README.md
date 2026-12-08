@@ -5,7 +5,7 @@ branch:
 
 - [`scripts/frontier_explorer.py`](scripts/frontier_explorer.py)
 
-The explanation below was written by **ChatGPT** (via Sergei Grachine of the
+The explanation below was written by **ChatGPT** (via Sergei Grichine of the
 HomeBrew Robotics Club) as an answer to Michael Wimble's question about how the
 node works. It is reproduced here, lightly reformatted for GitHub Markdown, so
 that HBRC members and anyone else browsing the branch has a single canonical
@@ -681,7 +681,7 @@ goals, and goal cells that look valid in `/map` but aren't valid to Nav2.
 
 ## Attribution
 
-Explanation authored by **ChatGPT** (OpenAI), shared by Sergei Grachine of
+Explanation authored by **ChatGPT** (OpenAI), shared by Sergei Grichine of
 the [HomeBrew Robotics Club](https://www.hbrobotics.org/) and published here
 in response to a question from Michael Wimble at an HBRC Zoom meeting on
 2026-09-01. The code being described lives at
