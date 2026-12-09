@@ -2,11 +2,11 @@
 # Standalone launcher for the frontier explorer (frontier_explorer.py).
 # Assumes the robot's main stack is already running and Nav2 is active.
 # Parameters default to this package's conservative example YAML at
-#   frontier_explorer/config/frontier_explorer.example.yaml
+#   articubot_one/config/frontier_explorer.example.yaml
 # but any real robot should point params_file at its own tuned copy.
 #
 # Individual values can still be overridden on the command line, e.g.:
-#   ros2 launch frontier_explorer explore.launch.py min_clearance_m:=0.20
+#   ros2 launch articubot_one explore.launch.py min_clearance_m:=0.20
 
 import os
 
