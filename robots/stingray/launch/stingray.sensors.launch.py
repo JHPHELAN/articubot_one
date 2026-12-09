@@ -22,32 +22,37 @@ def generate_launch_description():
     # Keep interface compatible with being included from stingray.launch.py
     use_sim_time = LaunchConfiguration('use_sim_time', default='false')
 
-    # LiDAR node (LDROBOT LD19) — Sergei's fork: https://github.com/slgrobotics/ldlidar_sl_ros2
-    # (switched 2026-11-30 from dead ldrobotSensorTeam/ldlidar_ros2; constant 504-beam scans).
-    # product_name LDLiDAR_LD19 is a Stingray local/stingray-branch alias for the LD14P protocol.
-    # range_min/range_max are hard-coded 0.1..12.0 m in this driver (no longer parameters).
+    # LiDAR node (LDROBOT LD19) — Sergei's driver: https://github.com/slgrobotics/ldlidar_sl_ros2
+    # (switched 2026-11-30 from dead ldrobotSensorTeam/ldlidar_ros2). Docs:
+    # https://github.com/slgrobotics/robots_bringup/blob/main/Docs/Sensors/LD14.md
+    # Block structure follows Sergei's Seggy launch (2026-12-08, issue #3 fixes); values are Stormy's.
     ldlidar_node = Node(
             package='ldlidar_sl_ros2',
+            namespace=namespace,
             executable='ldlidar_sl_ros2_node',
             name='ldlidar_publisher',
-            namespace=namespace,
             output='screen',
+            respawn=True,
+            respawn_delay=10,
             parameters=[
                 {'use_sim_time': use_sim_time},
-                {'product_name': 'LDLiDAR_LD19'},
+                {'product_name': 'LDLiDAR_LD14P'},  # LDLiDAR_LD14P setting works for our LD19 LIDAR
                 {'laser_scan_topic_name': 'scan'},
+                {'range_min': 0.1},
+                {'range_max': 12.0},
+                {'beam_count_tolerance': 30},  # our LD19 settles ~5 beams off its warm-up average; default 5 drops every scan
                 {'point_cloud_2d_topic_name': 'pointcloud2d'},
                 {'frame_id': 'base_laser'},  # Changed from 'laser_frame' to match URDF
                 {'port_name': '/dev/ldlidar'},  # Persistent device name via udev rules
-                {'serial_baudrate': 230400},
+                {'serial_baudrate': 230400},  # LD-19 has 230400 baud rate
+                {'limit_scan_rate': 0.0},  # 0.0 = publish every revolution (~10 Hz); default 6.0 would throttle!
                 {'laser_scan_dir': True},
                 {'enable_angle_crop_func': False},
                 # {'angle_crop_min': 135.0},
                 # {'angle_crop_max': 225.0},
-                {'min_intensity': 0},        # drop weak returns above 0 if scan gets noisy
-                {'do_filtering': True},      # SDK NearFilter
-                {'do_triplets': False},      # no beam merging
-                {'limit_scan_rate': 0.0}     # 0.0 = publish every revolution (~10 Hz); default 6.0 would throttle!
+                {'min_intensity': 0},  # drop weak returns above 0 if scan gets noisy
+                {'do_filtering': False},  # SDK NearFilter OFF: blanked ~70% of our real returns (bench A/B 12-08)
+                {'do_triplets': False}  # no beam merging
             ]
     )
 
