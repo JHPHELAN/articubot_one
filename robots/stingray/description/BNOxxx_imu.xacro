@@ -40,8 +40,8 @@
                         <noise type="gaussian">
                             <mean>0</mean>
                             <stddev>0.009</stddev>
-                            <bias_mean>0.00075</bias_mean>
-                            <bias_stddev>0.005</bias_stddev>
+                            <bias_mean>0</bias_mean>
+                            <bias_stddev>0</bias_stddev>
                             <dynamic_bias_stddev>0.00002</dynamic_bias_stddev>
                             <dynamic_bias_correlation_time>400.0</dynamic_bias_correlation_time>
                             <precision>0.00025</precision>
@@ -51,8 +51,8 @@
                         <noise type="gaussian">
                             <mean>0</mean>
                             <stddev>0.009</stddev>
-                            <bias_mean>0.00075</bias_mean>
-                            <bias_stddev>0.005</bias_stddev>
+                            <bias_mean>0</bias_mean>
+                            <bias_stddev>0</bias_stddev>
                             <dynamic_bias_stddev>0.00002</dynamic_bias_stddev>
                             <dynamic_bias_correlation_time>400.0</dynamic_bias_correlation_time>
                             <precision>0.00025</precision>
@@ -62,8 +62,8 @@
                         <noise type="gaussian">
                             <mean>0</mean>
                             <stddev>0.009</stddev>
-                            <bias_mean>0.00075</bias_mean>
-                            <bias_stddev>0.005</bias_stddev>
+                            <bias_mean>0</bias_mean>
+                            <bias_stddev>0</bias_stddev>
                             <dynamic_bias_stddev>0.00002</dynamic_bias_stddev>
                             <dynamic_bias_correlation_time>400.0</dynamic_bias_correlation_time>
                             <precision>0.00025</precision>
