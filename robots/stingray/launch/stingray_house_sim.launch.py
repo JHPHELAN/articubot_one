@@ -9,8 +9,9 @@
 # Same pieces as stingray.launch.py use_sim_time:=true, but lighter by default:
 #   rsp + stingray.drive (gz world headless, spawn at the dock, bridge, controllers, EKF, Rviz, joystick)
 #   + stingray.localizers after 18 s:
-#       map_server_tf (default) = the whole cleaned house map + static map->odom
-#       slam_toolbox            = map built from the simulated lidar as you drive
+#       amcl (default)  = localize against the whole cleaned house map (corrects wheel slip)
+#       map_server_tf   = same map + static map->odom (no correction)
+#       slam_toolbox    = map built from the simulated lidar as you drive
 #   + Nav2 after 35 s only with nav:=true (it costs a lot of CPU on a small machine)
 #   + the Gazebo 3D window (gz sim -g, layout config/gz_house_gui.config) only with gui:=true
 #
@@ -78,9 +79,11 @@ def generate_launch_description():
         DeclareLaunchArgument('initial_y', default_value='0.0'),
         DeclareLaunchArgument('initial_yaw', default_value='0.0',
                               description='dock faces +x (East)'),
-        DeclareLaunchArgument('localizer_type', default_value='map_server_tf',
-                              description='map_server_tf = whole cleaned house map + static '
-                                          'map->odom; slam_toolbox = map from the sim lidar'),
+        DeclareLaunchArgument('localizer_type', default_value='amcl',
+                              description='amcl = localize against the cleaned house map '
+                                          '(corrects wheel slip); map_server_tf = same map + '
+                                          'static map->odom (no correction); slam_toolbox = '
+                                          'map built from the sim lidar'),
         DeclareLaunchArgument('map', default_value=os.path.join(
             share, 'assets', 'maps', 'stingray_house_map.yaml')),
         DeclareLaunchArgument('nav', default_value='false',

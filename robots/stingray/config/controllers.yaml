@@ -68,15 +68,15 @@ diff_cont:
     linear:
       x:
         max_velocity           : 0.5 # m/s - raised for turbo joystick mode
-        min_velocity           : -0.01 # m/s
+        min_velocity           : -0.5 # m/s - reverse as fast as forward, like the real RoboClaw (was -0.01)
         max_acceleration       : 0.4  # m/s^2
-        min_acceleration       : -0.2 # m/s^2
+        min_acceleration       : -0.4 # m/s^2 - brake as hard as it accelerates (was -0.2)
         max_jerk               : 1.2  # m/s^3
     angular:
       z:
-        max_velocity           : 0.5 # rad/s - 2x original
+        max_velocity           : 0.7 # rad/s - real RoboClaw max_angular_velocity (was 0.5)
         max_acceleration       : 1.0  # rad/s^2
-        max_jerk               : 0.5  # rad/s^3
+        # no angular max_jerk: 0.5 rad/s^3 made sim turns start/stop very slowly
 
 #
 # By default, published values for *_wheel_joint and *_caster_wheel_joint will appear

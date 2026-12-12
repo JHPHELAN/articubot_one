@@ -238,4 +238,13 @@ additional components like sensors and actuators are in robot.urdf.xacro
         </xacro:inertial_sphere>
     </link>
 
+    <!-- Gazebo only: frictionless caster ball (the real caster rolls freely). Without this the
+         fixed sphere gets default friction ~1, drags in every turn and the drive wheels slip
+         (sim wheel odometry over-counted 4-20%, Nav2 dock overshoot, 2026-12-12). Turtle, which
+         Stingray was copied from, had mu 0.0 on its casters until its 2025-01-14 rewrite. -->
+    <gazebo reference="caster_wheel_link">
+        <mu1>0.0</mu1>
+        <mu2>0.0</mu2>
+    </gazebo>
+
 </robot>
