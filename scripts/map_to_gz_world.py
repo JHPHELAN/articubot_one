@@ -22,11 +22,20 @@ frame), so the dock at map (0,0) facing +x is world (0,0) yaw 0.
   bogus clusters, e.g. --erase=-2.14,0.49 (use = when X is negative).
 --out-map BASE: also write the cleaned grid as BASE.pgm + BASE.yaml (map_server format,
   same resolution/origin; removed cells become free) -- e.g. for localizer_type:=map_server_tf.
+--walls smooth [--smooth-eps M]: instead of one box per run of cells, trace the outline of
+  each wall region (holes included) along the cell edges, simplify it (Douglas-Peucker,
+  tolerance M m, default 0.035) so diagonal staircases become straight walls, and write
+  the extruded outlines as one mesh OUT_walls.obj next to OUT.sdf (sides + top caps,
+  referenced by a relative uri). Outlines are checked to be simple (no self/hole
+  crossings); a region that can't be made valid falls back to boxes. (SDF <polyline> was
+  tried first: Gazebo's own triangulation fails on the large wall outline.)
+  --preview then also draws the smooth outlines in green.
 """
 import argparse
 import os
 import sys
 
+import cv2
 import numpy as np
 import yaml
 from PIL import Image
@@ -108,7 +117,7 @@ def carve(occ, res, ox, oy, path):
     return mask
 
 
-def preview(png, occ_kept, carved, specks, erased, free, res, ox, oy, path, scale=4):
+def preview(png, occ_kept, carved, specks, erased, free, res, ox, oy, path, scale=4, comps=()):
     h, w = occ_kept.shape
     img = np.full((h, w, 3), 150, np.uint8)           # unknown
     img[free] = (235, 235, 235)
@@ -121,7 +130,11 @@ def preview(png, occ_kept, carved, specks, erased, free, res, ox, oy, path, scal
     img[specks] = (255, 150, 0)
     img[carved] = (230, 0, 0)
     img[erased] = (230, 0, 230)
-    Image.fromarray(img).resize((w * scale, h * scale), Image.NEAREST).save(png)
+    big = np.array(Image.fromarray(img).resize((w * scale, h * scale), Image.NEAREST))
+    for comp in comps:                                # smooth outlines, same pixel grid
+        cv2.polylines(big, [p.reshape(-1, 1, 2).astype(np.int32) for p in comp], True,
+                      (0, 190, 0), 1)
+    Image.fromarray(big).save(png)
 
 
 def merge_rects(occ):
@@ -146,9 +159,91 @@ def merge_rects(occ):
     return rects
 
 
+def _crossings(a, b, skip_adjacent=False, chunk=256):
+    """True if any segment of closed polygon a touches/crosses any segment of closed
+    polygon b (int pixel coords; exact arithmetic). skip_adjacent: a is b, ignore
+    neighbouring segments that share a vertex."""
+    a0, a1 = a, np.roll(a, -1, axis=0)
+    b0, b1 = b, np.roll(b, -1, axis=0)
+    n = len(a)
+
+    def orient(p, q, r):
+        return np.sign((q[..., 0] - p[..., 0]) * (r[..., 1] - p[..., 1])
+                       - (q[..., 1] - p[..., 1]) * (r[..., 0] - p[..., 0]))
+
+    for s in range(0, n, chunk):
+        A0, A1 = a0[s:s + chunk, None, :], a1[s:s + chunk, None, :]
+        B0, B1 = b0[None], b1[None]
+        hit = ((orient(A0, A1, B0) * orient(A0, A1, B1) <= 0)
+               & (orient(B0, B1, A0) * orient(B0, B1, A1) <= 0)
+               & (np.minimum(A0[..., 0], A1[..., 0]) <= np.maximum(B0[..., 0], B1[..., 0]))
+               & (np.minimum(B0[..., 0], B1[..., 0]) <= np.maximum(A0[..., 0], A1[..., 0]))
+               & (np.minimum(A0[..., 1], A1[..., 1]) <= np.maximum(B0[..., 1], B1[..., 1]))
+               & (np.minimum(B0[..., 1], B1[..., 1]) <= np.maximum(A0[..., 1], A1[..., 1])))
+        if skip_adjacent:
+            i = np.arange(s, min(s + chunk, n))[:, None]
+            j = np.arange(len(b))[None, :]
+            d = np.abs(i - j)
+            hit &= ~((d <= 1) | (d == n - 1))
+        if hit.any():
+            return True
+    return False
+
+
+def _valid_component(outer, holes):
+    """Closed, simple outer + simple holes strictly inside it, nothing touching."""
+    polys = [outer] + holes
+    if any(len(p) < 3 for p in polys):
+        return False
+    if any(_crossings(p, p, skip_adjacent=True) for p in polys):
+        return False
+    for k, hp in enumerate(holes):
+        if cv2.pointPolygonTest(outer.reshape(-1, 1, 2).astype(np.int32),
+                                (float(hp[0][0]), float(hp[0][1])), False) <= 0:
+            return False
+        if _crossings(outer, hp) or any(_crossings(hp, q) for q in holes[k + 1:]):
+            return False
+    return True
+
+
+def smooth_walls(occ, forbid, eps_m, res, s=4):
+    """Trace + simplify wall outlines. Returns (components, fallback_cells, up, closed):
+    components = [[outer, hole, ...], ...] as int arrays in s-times upsampled pixel coords
+    (boundary-pixel centres, i.e. ~0.5 px inside the cell edges); fallback_cells = cells of
+    regions that could not be made valid (emit those as boxes)."""
+    closed = cv2.morphologyEx(occ.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0
+    closed &= ~forbid            # never re-grow carved / erased cells
+    closed |= occ
+    lab, _ = ndimage.label(closed, structure=np.ones((3, 3), bool))
+    up = np.kron(closed, np.ones((s, s), bool)).astype(np.uint8)
+    cnts, hier = cv2.findContours(np.pad(up, 1), cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    cnts = [c[:, 0, :] - 1 for c in cnts]                  # undo the pad
+    hier = hier[0] if hier is not None else []
+    comps, fallback = [], np.zeros_like(closed)
+    e0 = eps_m / res * s
+    for i, (nxt, prv, child, parent) in enumerate(hier):
+        if parent != -1:
+            continue
+        hole_ids = []
+        while child != -1:
+            if cv2.contourArea(cnts[child].reshape(-1, 1, 2)) >= s * s:   # >= 1 cell
+                hole_ids.append(child)
+            child = hier[child][0]
+        for e in (e0, e0 / 2, e0 / 4):
+            ap = [cv2.approxPolyDP(cnts[k].reshape(-1, 1, 2), e, True)[:, 0, :]
+                  for k in [i] + hole_ids]
+            if _valid_component(ap[0], ap[1:]):
+                comps.append(ap)
+                break
+        else:
+            u, v = cnts[i][0]
+            fallback |= lab == lab[v // s, u // s]
+    return comps, fallback, up, closed
+
+
 SDF_HEAD = """<?xml version="1.0" ?>
 <!-- Generated by map_to_gz_world.py from {src} ({w}x{h} cells, {res} m/cell).
-     {nocc} occupied cells -> {nbox} boxes, {height} m tall. World frame = map frame:
+     {nocc} occupied cells -> {desc}, {height} m tall. World frame = map frame:
      +x East, +y North, dock at (0,0) facing +x. Spawn Stormy at x=0 y=0 yaw=0. -->
 <sdf version='1.10'>
   <world name='{world}'>
@@ -226,6 +321,93 @@ SDF_TAIL = """      </link>
 </sdf>
 """
 
+WALL_MATERIAL = """          <material>
+            <ambient>0.85 0.82 0.75 1</ambient>
+            <diffuse>0.85 0.82 0.75 1</diffuse>
+          </material>
+"""
+
+MESH = """        <collision name='smooth_walls'>
+          <geometry><mesh><uri>{uri}</uri></mesh></geometry>
+        </collision>
+        <visual name='smooth_walls_visual'>
+          <geometry><mesh><uri>{uri}</uri></mesh></geometry>
+{material}        </visual>
+"""
+
+
+def to_world(comp, ox, oy, res, h, s):
+    """Upsampled pixel outlines -> world metres; outer CCW, holes CW."""
+    out = []
+    for k, p in enumerate(comp):
+        q = np.column_stack((ox + (p[:, 0] + 0.5) / s * res, oy + (h - (p[:, 1] + 0.5) / s) * res))
+        area = 0.5 * np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1])
+        if (area < 0) == (k == 0):
+            q = q[::-1]
+        out.append(q)
+    return out
+
+
+def cap_triangles(polys):
+    """Even-odd fill of non-crossing closed polygons by horizontal slabs: between each pair
+    of consecutive vertex heights, sort the edges spanning the slab by x and fill between
+    pairs (each trapezoid = 2 CCW triangles). Returns (n, 3, 2)."""
+    e0 = np.concatenate([p for p in polys])
+    e1 = np.concatenate([np.roll(p, -1, axis=0) for p in polys])
+    keep = e0[:, 1] != e1[:, 1]                        # horizontal edges never span a slab
+    e0, e1 = e0[keep], e1[keep]
+    ylo, yhi = np.minimum(e0[:, 1], e1[:, 1]), np.maximum(e0[:, 1], e1[:, 1])
+    ys = np.unique(np.concatenate([p[:, 1] for p in polys]))
+    tris = []
+    for y0, y1 in zip(ys[:-1], ys[1:]):
+        sel = (ylo <= y0) & (yhi >= y1)
+        if not sel.any():
+            continue
+        a, b = e0[sel], e1[sel]
+        xat = lambda y: a[:, 0] + (y - a[:, 1]) * (b[:, 0] - a[:, 0]) / (b[:, 1] - a[:, 1])
+        x0, x1, xm = xat(y0), xat(y1), xat((y0 + y1) / 2)
+        o = np.argsort(xm)
+        x0, x1 = x0[o], x1[o]
+        for L, R in zip(range(0, len(o) - 1, 2), range(1, len(o), 2)):
+            if x0[R] > x0[L]:
+                tris.append(((x0[L], y0), (x0[R], y0), (x1[R], y1)))
+            if x1[R] > x1[L]:
+                tris.append(((x0[L], y0), (x1[R], y1), (x1[L], y1)))
+    return np.array(tris)
+
+
+def write_wall_mesh(obj_path, polys, height):
+    """OBJ: vertical sides (outward normals) + top caps. Returns (triangles, cap area)."""
+    V, N, F = [], [], []
+
+    def tri(p, q, r, n):
+        i = len(V)
+        V.extend([p, q, r])
+        N.append(n)
+        F.append((i + 1, i + 2, i + 3, len(N)))
+
+    for p in polys:
+        for a, b in zip(p, np.roll(p, -1, axis=0)):
+            d = b - a
+            L = np.hypot(*d)
+            if L == 0:
+                continue
+            n = (d[1] / L, -d[0] / L, 0.0)             # outward: right of a->b
+            a0, b0 = (a[0], a[1], 0.0), (b[0], b[1], 0.0)
+            a1, b1 = (a[0], a[1], height), (b[0], b[1], height)
+            tri(a0, b0, b1, n)
+            tri(a0, b1, a1, n)
+    caps = cap_triangles(polys)
+    for t in caps:
+        tri(*[(x, y, height) for x, y in t], (0.0, 0.0, 1.0))
+    with open(obj_path, 'w') as f:
+        f.write('# smooth house walls from map_to_gz_world.py (world coords, metres)\n')
+        f.writelines(f'v {x:.4f} {y:.4f} {z:.4f}\n' for x, y, z in V)
+        f.writelines(f'vn {x:.4f} {y:.4f} {z:.4f}\n' for x, y, z in N)
+        f.writelines(f'f {a}//{n} {b}//{n} {c}//{n}\n' for a, b, c, n in F)
+    cap_area = 0.5 * np.abs(np.cross(caps[:, 1] - caps[:, 0], caps[:, 2] - caps[:, 0])).sum()
+    return len(F), cap_area
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
@@ -241,6 +423,10 @@ def main():
     ap.add_argument('--erase', action='append', default=[], metavar='X,Y[,R]',
                     help='delete small blobs (<= 20 cells) within R m (0.15) of (X, Y); repeatable')
     ap.add_argument('--out-map', metavar='BASE', help='write cleaned BASE.pgm + BASE.yaml')
+    ap.add_argument('--walls', choices=['boxes', 'smooth'], default='boxes',
+                    help='boxes (default) or smooth simplified polyline outlines')
+    ap.add_argument('--smooth-eps', type=float, default=0.035, metavar='M',
+                    help='outline simplification tolerance, m (default 0.035)')
     a = ap.parse_args()
 
     occ, free, res, ox, oy = load_map(a.map_yaml)
@@ -288,8 +474,25 @@ def main():
                   + (f'; SKIPPED big blob(s) of {big} cells (real wall?)' if big else ''))
         occ = occ & ~erased
 
+    S = 4                                    # upsampling for outlines == preview scale
+    comps, box_cells = [], occ
+    if a.walls == 'smooth':
+        comps, box_cells, up, closed = smooth_walls(occ, carved | erased, a.smooth_eps, res, S)
+        fill = np.zeros_like(up)
+        for comp in comps:
+            cv2.fillPoly(fill, [p.reshape(-1, 1, 2).astype(np.int32) for p in comp], 1)
+        ref = up.astype(bool) & ~np.kron(box_cells, np.ones((S, S), bool))
+        px = (res / S) ** 2
+        added, lost = int((fill.astype(bool) & ~ref).sum()), int((ref & ~fill.astype(bool)).sum())
+        print(f'smooth walls (eps {a.smooth_eps} m): {len(comps)} outlined regions, '
+              f'{sum(len(p) for c in comps for p in c)} vertices, '
+              f'{sum(len(c) - 1 for c in comps)} holes; closing added '
+              f'{int((closed & ~occ).sum())} gap cells; vs cells: +{added * px:.3f} / '
+              f'-{lost * px:.3f} m^2 of {ref.sum() * px:.3f} m^2; '
+              f'{int(box_cells.sum())} cells left as boxes')
+
     if a.preview:
-        preview(a.preview, occ, carved, specks, erased, free, res, ox, oy, path)
+        preview(a.preview, occ, carved, specks, erased, free, res, ox, oy, path, S, comps)
         print(f'wrote preview {a.preview}')
 
     if a.out_map:
@@ -309,11 +512,24 @@ def main():
     near = occ & ((cols[None, :] ** 2 + rows_y[:, None] ** 2) < 0.30 ** 2)
     print(f'occupied cells within 0.30 m of the dock (0,0): {int(near.sum())}')
 
-    rects = merge_rects(occ)
+    rects = merge_rects(box_cells)
     z = a.height / 2
+    desc = f'{len(rects)} boxes'
+    mesh_xml = ''
+    if a.walls == 'smooth':
+        polys = [q for comp in comps for q in to_world(comp, ox, oy, res, h, S)]
+        obj = os.path.splitext(a.out_sdf)[0] + '_walls.obj'
+        ntri, cap_area = write_wall_mesh(obj, polys, a.height)
+        poly_area = sum(abs(0.5 * np.sum(q[:, 0] * np.roll(q[:, 1], -1) - np.roll(q[:, 0], -1) * q[:, 1]))
+                        * (1 if i == 0 else -1) for comp in comps
+                        for i, q in enumerate(to_world(comp, ox, oy, res, h, S)))
+        print(f'wall mesh {obj}: {ntri} triangles; top area {cap_area:.4f} m^2 vs outline '
+              f'area {poly_area:.4f} m^2 ({"OK" if abs(cap_area - poly_area) < 1e-6 * max(1, poly_area) else "MISMATCH"})')
+        mesh_xml = MESH.format(uri=os.path.basename(obj), material=WALL_MATERIAL)
+        desc = f'{len(comps)} smooth regions in {os.path.basename(obj)} ({ntri} triangles) + {len(rects)} boxes'
     parts = [SDF_HEAD.format(src=os.path.basename(a.map_yaml), w=w, h=h, res=res,
-                             nocc=int(occ.sum()), nbox=len(rects), height=a.height,
-                             world=a.world_name)]
+                             nocc=int(occ.sum()), desc=desc, height=a.height,
+                             world=a.world_name), mesh_xml]
     for i, (x0, x1, r0, r1) in enumerate(rects):
         parts.append(BOX.format(i=i,
                                 x=ox + (x0 + x1 + 1) / 2 * res,
@@ -323,7 +539,7 @@ def main():
     parts.append(SDF_TAIL)
     with open(a.out_sdf, 'w') as f:
         f.write(''.join(parts))
-    print(f'wrote {a.out_sdf}: {len(rects)} boxes, {a.height} m tall')
+    print(f'wrote {a.out_sdf}: {desc}, {a.height} m tall')
 
 
 if __name__ == '__main__':
